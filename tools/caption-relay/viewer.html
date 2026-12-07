@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>字幕</title>
+<style>
+  :root { --fs: 17px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1f1f23; color: #f2f2f2;
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: var(--fs); }
+  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
+    padding: 8px 14px; background: #26262b; border-bottom: 1px solid #333; font-size: 12px; color: #aaa; }
+  header .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; }
+  header .dot.on { background: #4caf50; }
+  header button { font: inherit; color: #ddd; background: #333; border: 1px solid #444; border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+  header .spacer { flex: 1; }
+  .head, .row { display: grid; grid-template-columns: 7em 1fr 1fr; column-gap: 16px; }
+  .head { position: sticky; top: 37px; z-index: 1; padding: 6px 14px; font-size: 11px; letter-spacing: .06em;
+    color: #777; background: #1f1f23; border-bottom: 1px solid #2c2c31; }
+  main { padding: 6px 14px 40vh; }
+  .row { padding: 6px 0 6px 10px; line-height: 1.55; border-left: 3px solid var(--c, #444); margin-top: 3px; }
+  .spk { font-size: .78em; font-weight: 600; color: var(--c, #aaa); padding-top: .15em; overflow: hidden; text-overflow: ellipsis; }
+  .src { color: #a9a9ae; }
+  .pending { color: #6d6d72; font-style: italic; }
+  .raw { color: #8d8d93; }
+  .raw::after { content: "（直訳・整え中）"; font-size: .7em; color: #6d6d72; margin-left: .4em; }
+  .raw.final::after { content: none; }
+  .gist { display: block; margin-top: 4px; font-size: .82em; color: var(--c, #ddd); }
+  .gist::before { content: "要点 "; font-size: .85em; opacity: .7; }
+  body.no-src .head, body.no-src .row { grid-template-columns: 7em 1fr; }
+  body.no-src .src { display: none; }
+  .c0 { --c: #f5a623; } .c1 { --c: #4fc3f7; } .c2 { --c: #81c784; }
+  .c3 { --c: #f06292; } .c4 { --c: #ba68c8; } .c5 { --c: #ffd54f; }
+  .empty { color: #777; padding: 40px 0; text-align: center; }
+  @media (max-width: 700px) {
+    .head { display: none; }
+    .row { grid-template-columns: 1fr; row-gap: 2px; }
+    .spk:empty { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span><span id="status">接続中…</span>
+  <span class="spacer"></span>
+  <span id="mode"></span>
+  <button id="toggle-src" type="button">原文を隠す</button>
+  <button id="smaller" type="button">A−</button><button id="bigger" type="button">A+</button>
+</header>
+<div class="head"><div>話し手</div><div class="src">原文</div><div>翻訳</div></div>
+<main id="list"><div class="empty">字幕が始まると、ここに出ます</div></main>
+<script>
+(() => {
+  const list = document.getElementById('list');
+  const dot = document.getElementById('dot');
+  const status = document.getElementById('status');
+  let fs = parseInt(localStorage.getItem('fs') || '17', 10);
+  const setFs = (v) => { fs = Math.max(12, Math.min(40, v)); document.documentElement.style.setProperty('--fs', fs + 'px'); localStorage.setItem('fs', fs); };
+  setFs(fs);
+  document.getElementById('smaller').onclick = () => setFs(fs - 2);
+  document.getElementById('bigger').onclick = () => setFs(fs + 2);
+
+  const esc = (t) => { const d = document.createElement('div'); d.textContent = t ?? ''; return d.innerHTML; };
+  const color = (id) => { const n = parseInt(id, 10); return Number.isFinite(n) ? 'c' + (((n - 1) % 6 + 6) % 6) : ''; };
+  const nameOf = (names, id) => (id == null || id === '') ? '' : (names[String(id)] || ('Speaker ' + id));
+
+  const srcBtn = document.getElementById('toggle-src');
+  const setSrc = (hide) => { document.body.classList.toggle('no-src', hide); srcBtn.textContent = hide ? '原文を出す' : '原文を隠す'; localStorage.setItem('hideSrc', hide ? '1' : ''); };
+  setSrc(localStorage.getItem('hideSrc') === '1');
+  srcBtn.onclick = () => setSrc(!document.body.classList.contains('no-src'));
+  const mode = document.getElementById('mode');
+
+  function render(state) {
+    const atBottom = (window.innerHeight + window.scrollY) >= (document.body.scrollHeight - 120);
+    const names = state.names || {};
+    mode.textContent = state.refine ? 'AI 訳 オン' : 'AI 訳 オフ（直訳のみ）';
+    let html = '';
+    let last = null;
+    const label = (spk) => {
+      const l = (spk != null && spk !== last) ? esc(nameOf(names, spk)) : '';
+      if (spk != null) last = spk;
+      return l;
+    };
+    for (const t of state.turns || []) {
+      let tgt;
+      if (t.state === 'done') {
+        tgt = esc(t.ja) + (t.gist ? `<span class="gist">${esc(t.gist)}</span>` : '');
+      } else if (t.ja) {
+        tgt = `<span class="raw">${esc(t.ja)}</span>`;
+      } else if (t.tgt) {
+        tgt = `<span class="raw${t.state === 'raw' ? ' final' : ''}">${esc(t.tgt)}</span>`;
+      } else {
+        tgt = '<span class="pending">…</span>';
+      }
+      html += `<div class="row ${color(t.speaker)}"><div class="spk">${label(t.speaker)}</div>`
+        + `<div class="src">${esc(t.src)}</div><div class="tgt">${tgt}</div></div>`;
+    }
+    if (state.provisional && state.provisional.text) {
+      const p = state.provisional;
+      html += `<div class="row ${color(p.speaker)}"><div class="spk">${label(p.speaker)}</div>`
+        + `<div class="src pending">${esc(p.text)}</div><div class="tgt pending">…</div></div>`;
+    }
+    list.innerHTML = html || '<div class="empty">字幕が始まると、ここに出ます</div>';
+    if (atBottom) window.scrollTo(0, document.body.scrollHeight);
+  }
+
+  // Poll instead of Server-Sent Events: Cloudflare quick tunnels hold SSE back.
+  let lastBody = '';
+  let failures = 0;
+  async function poll() {
+    try {
+      const res = await fetch('state' + location.search, { cache: 'no-store' });
+      if (!res.ok) throw new Error(String(res.status));
+      const body = await res.text();
+      failures = 0;
+      dot.classList.add('on');
+      status.textContent = '受信中';
+      if (body !== lastBody) { lastBody = body; render(JSON.parse(body)); }
+    } catch {
+      failures++;
+      dot.classList.remove('on');
+      status.textContent = failures > 3 ? '字幕の配信が止まっています（再接続を続けます）' : '再接続中…';
+    }
+    setTimeout(poll, 1000);
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

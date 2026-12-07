@@ -1,0 +1,9 @@
+{
+  "name": "caption-relay",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "zod": "^4.6.7"
+  }
+}

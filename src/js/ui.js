@@ -52,6 +52,50 @@ export class TranscriptUI {
         }
     }
 
+    // ─── Caption relay (share live captions via tools/caption-relay) ──
+
+    /**
+     * Push the latest rows to the local relay (127.0.0.1:4317), throttled.
+     * The relay merges rows by id and streams them to browser viewers.
+     * If the relay isn't running, fail quietly and retry later.
+     */
+    _schedulePublish() {
+        if (this._publishTimer) return;
+        const now = Date.now();
+        if (this._relayDownUntil && now < this._relayDownUntil) return;
+        this._publishTimer = setTimeout(() => {
+            this._publishTimer = null;
+            this._publish();
+        }, 400);
+    }
+
+    async _publish() {
+        const rows = this.sessionLog.slice(-40).map(s => ({
+            id: s.createdAt,
+            speaker: s.speaker ?? null,
+            src: s.original || '',
+            tgt: s.translation || '',
+            pending: s.status !== 'translated',
+        }));
+        const body = {
+            names: this.speakerNames,
+            rows,
+            provisional: this.provisionalText
+                ? { speaker: this.provisionalSpeaker ?? null, text: this.provisionalText }
+                : null,
+        };
+        try {
+            await fetch('http://127.0.0.1:4317/push', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            this._relayDownUntil = 0;
+        } catch {
+            this._relayDownUntil = Date.now() + 5000;
+        }
+    }
+
     // ─── Speaker names ──────────────────────────────────────
 
     _loadSpeakerNames() {
@@ -498,6 +542,7 @@ export class TranscriptUI {
         } else {
             this._renderSingle();
         }
+        this._schedulePublish();
     }
 
     _renderSingle() {
