@@ -15,7 +15,20 @@ pub struct TranslationTerm {
 #[serde(default)]
 pub struct CustomContext {
     pub domain: Option<String>,
+    /// Key-value pairs (domain, topic, participants...) — Soniox `context.general`
+    pub general: Vec<GeneralPair>,
+    /// Transcription terms (names, product codes) — Soniox `context.terms`
+    pub terms: Vec<String>,
+    /// Free-form background — Soniox `context.text`
+    pub text: Option<String>,
     pub translation_terms: Vec<TranslationTerm>,
+}
+
+/// General context pair for Soniox (`{key, value}`)
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GeneralPair {
+    pub key: String,
+    pub value: String,
 }
 
 /// App settings — persisted to JSON
