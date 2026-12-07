@@ -35,6 +35,90 @@ export class TranscriptUI {
         this.currentSpeaker = null; // Track current speaker to detect changes
         this.currentLanguage = null; // Track current language to detect changes
         this.lastConfidence = null; // Last confidence score from Soniox
+
+        // Meeting mode: speaker id → display name (persisted), and inline rename.
+        this.speakerNames = this._loadSpeakerNames();
+        this._editingSpeaker = false;
+        this._renderPending = false;
+        this.container.addEventListener('click', (e) => {
+            const el = e.target.closest('[data-speaker]');
+            if (el && this.container.contains(el)) this._startRename(el);
+        });
+        // Meeting mode defaults to the side-by-side view.
+        if (localStorage.getItem('view_mode') === 'dual') {
+            this.viewMode = 'dual';
+            document.getElementById('overlay-view')?.classList.add('dual-view');
+            document.getElementById('btn-view-mode')?.classList.add('active');
+        }
+    }
+
+    // ─── Speaker names ──────────────────────────────────────
+
+    _loadSpeakerNames() {
+        try {
+            const raw = localStorage.getItem('speaker_names');
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object') ? parsed : {};
+        } catch {
+            return {};
+        }
+    }
+
+    _saveSpeakerNames() {
+        localStorage.setItem('speaker_names', JSON.stringify(this.speakerNames));
+    }
+
+    /** Display name for a Soniox speaker id ("1" → "Sophia" or "Speaker 1"). */
+    speakerName(id) {
+        if (id === null || id === undefined || id === '') return '';
+        const name = this.speakerNames[String(id)];
+        return name ? name : `Speaker ${id}`;
+    }
+
+    /** Clear all speaker names (new meeting). */
+    resetSpeakerNames() {
+        this.speakerNames = {};
+        this._saveSpeakerNames();
+        this._render();
+    }
+
+    _speakerColorIndex(id) {
+        const n = parseInt(id, 10);
+        return Number.isFinite(n) ? ((n - 1) % 6 + 6) % 6 : 0;
+    }
+
+    _startRename(el) {
+        if (this._editingSpeaker) return;
+        const id = el.getAttribute('data-speaker');
+        if (!id) return;
+        this._editingSpeaker = true;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'speaker-rename';
+        input.value = this.speakerNames[id] || '';
+        input.placeholder = `Speaker ${id}`;
+        el.replaceWith(input);
+        input.focus();
+        let done = false;
+        const finish = (save) => {
+            if (done) return;
+            done = true;
+            if (save) {
+                const v = input.value.trim();
+                if (v) this.speakerNames[id] = v;
+                else delete this.speakerNames[id];
+                this._saveSpeakerNames();
+            }
+            this._editingSpeaker = false;
+            this._renderPending = false;
+            this._render();
+        };
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+            e.stopPropagation();
+        });
+        input.addEventListener('blur', () => finish(true));
     }
 
     get provider() {
@@ -67,6 +151,7 @@ export class TranscriptUI {
         }
         if (viewMode !== undefined) {
             this.viewMode = viewMode;
+            localStorage.setItem('view_mode', viewMode);
             const overlay = document.getElementById('overlay-view');
             if (overlay) {
                 const wantsDual = viewMode === 'dual' && this._provider !== 'qwen';
@@ -292,7 +377,7 @@ export class TranscriptUI {
 
         // Transcript entries
         for (const seg of this.segments) {
-            if (seg.speaker) lines.push(`**Speaker ${seg.speaker}:**`);
+            if (seg.speaker) lines.push(`**${this.speakerName(seg.speaker)}:**`);
             if (seg.original) lines.push(`> ${seg.original}`);
             if (seg.translation) lines.push(seg.translation);
             lines.push('');
@@ -341,7 +426,7 @@ export class TranscriptUI {
 
         // Transcript entries
         for (const seg of this.sessionLog) {
-            if (seg.speaker) lines.push(`**Speaker ${seg.speaker}:**`);
+            if (seg.speaker) lines.push(`**${this.speakerName(seg.speaker)}:**`);
             if (seg.original) lines.push(`> ${seg.original}`);
             if (seg.translation) lines.push(seg.translation);
             lines.push('');
@@ -397,6 +482,11 @@ export class TranscriptUI {
     }
 
     _render() {
+        // Don't clobber the inline rename input; render once editing ends.
+        if (this._editingSpeaker) {
+            this._renderPending = true;
+            return;
+        }
         this._ensureContent();
         this._trimSegments();
 
@@ -418,7 +508,7 @@ export class TranscriptUI {
         for (const seg of this.segments) {
             // Speaker label
             if (seg.speaker && seg.speaker !== lastRenderedSpeaker) {
-                html += `<span class="speaker-label">Speaker ${seg.speaker}:</span> `;
+                html += `<span class="speaker-label spk-${this._speakerColorIndex(seg.speaker)}" data-speaker="${this._esc(String(seg.speaker))}">${this._esc(this.speakerName(seg.speaker))}:</span> `;
                 lastRenderedSpeaker = seg.speaker;
             }
 
@@ -439,7 +529,7 @@ export class TranscriptUI {
 
         if (this.provisionalText) {
             if (this.provisionalSpeaker && this.provisionalSpeaker !== lastRenderedSpeaker) {
-                html += `<span class="speaker-label">Speaker ${this.provisionalSpeaker}:</span> `;
+                html += `<span class="speaker-label spk-${this._speakerColorIndex(this.provisionalSpeaker)}">${this._esc(this.speakerName(this.provisionalSpeaker))}:</span> `;
             }
             if (this.provisionalLanguage && this.provisionalLanguage !== lastRenderedLang) {
                 html += `<span class="lang-badge">${this._langEmoji(this.provisionalLanguage)}</span> `;
@@ -464,79 +554,60 @@ export class TranscriptUI {
         this._smartScroll(scroller);
     }
 
+    /**
+     * Meeting view: one row per utterance — [speaker | source | translation].
+     * Rows share one scroller so the English and Japanese of a sentence stay
+     * on the same line. Speaker cell is clickable to rename.
+     */
     _renderDual() {
-        // Save scroll state before re-render
-        const oldSrcPanel = this.contentEl.querySelector('.panel-source');
-        const oldTgtPanel = this.contentEl.querySelector('.panel-translation');
-        const srcScrollState = oldSrcPanel ? this._getScrollState(oldSrcPanel) : { nearBottom: true, scrollTop: 0 };
-        const tgtScrollState = oldTgtPanel ? this._getScrollState(oldTgtPanel) : { nearBottom: true, scrollTop: 0 };
+        const oldScroller = this.contentEl.querySelector('.rows');
+        const scrollState = oldScroller ? this._getScrollState(oldScroller) : { nearBottom: true, scrollTop: 0 };
 
-        let srcHtml = '';
-        let tgtHtml = '';
+        let html = '<div class="rows-head"><div></div><div>Original</div><div>翻訳</div></div>';
         let lastSpeaker = null;
-        let lastLang = null;
+
+        const row = (speaker, src, tgt, extraCls) => {
+            const ci = speaker ? this._speakerColorIndex(speaker) : 'x';
+            let spk = '';
+            if (speaker && speaker !== lastSpeaker) {
+                spk = `<span class="spk-name" data-speaker="${this._esc(String(speaker))}" title="クリックで名前を変える">${this._esc(this.speakerName(speaker))}</span>`;
+            }
+            if (speaker) lastSpeaker = speaker;
+            return `<div class="row spk-${ci}${extraCls}">`
+                + `<div class="cell-spk">${spk}</div>`
+                + `<div class="cell-src">${src}</div>`
+                + `<div class="cell-tgt">${tgt}</div>`
+                + `</div>`;
+        };
 
         for (const seg of this.segments) {
-            let speakerHtml = '';
-            if (seg.speaker && seg.speaker !== lastSpeaker) {
-                speakerHtml = `<div class="speaker-label">Speaker ${seg.speaker}:</div>`;
-                lastSpeaker = seg.speaker;
-            }
-
-            let langHtml = '';
-            if (seg.language && seg.language !== lastLang) {
-                langHtml = `<span class="lang-badge">${this._langEmoji(seg.language)}</span> `;
-                lastLang = seg.language;
-            }
-
             if (seg.status === 'translated' && seg.translation) {
-                const confidenceClass = (seg.confidence !== null && seg.confidence < 0.7) ? ' low-confidence' : '';
-                srcHtml += speakerHtml + langHtml;
-                srcHtml += `<div class="seg-text">${this._esc(seg.original || '')}</div>`;
-                tgtHtml += speakerHtml ? '<div class="speaker-label">&nbsp;</div>' : '';
-                tgtHtml += `<div class="seg-text${confidenceClass}">${this._esc(seg.translation)}</div>`;
+                const low = (seg.confidence !== null && seg.confidence !== undefined && seg.confidence < 0.7) ? ' low-confidence' : '';
+                html += row(seg.speaker, this._esc(seg.original || ''), `<span class="${low}">${this._esc(seg.translation)}</span>`, '');
             } else if (seg.status === 'original' && seg.original) {
-                srcHtml += speakerHtml + langHtml;
-                srcHtml += `<div class="seg-text pending">${this._esc(seg.original)}</div>`;
-                tgtHtml += speakerHtml ? '<div class="speaker-label">&nbsp;</div>' : '';
-                tgtHtml += `<div class="seg-text pending">...</div>`;
+                html += row(seg.speaker, this._esc(seg.original), '<span class="pending">…</span>', ' is-pending');
             }
         }
 
-        // Two providers feed provisional text differently:
-        // - Soniox: provisionalText is the source-language ASR (no separate source channel).
-        // - OpenAI Realtime: sourceProvisionalText is source ASR; provisionalText is target.
-        // Use explicit provider flag — checking !!sourceProvisionalText fails when
-        // whisper lags behind translation, dumping target deltas into the source panel.
+        // Provisional: Soniox puts source ASR in provisionalText; OpenAI splits
+        // source (sourceProvisionalText) and target (provisionalText).
         if (this.sourceProvisionalText || this.provisionalText) {
             const usingOpenAi = this.provider === 'openai';
             const srcText = usingOpenAi ? this.sourceProvisionalText : this.provisionalText;
             const tgtText = usingOpenAi ? this.provisionalText : '';
-            if (srcText) srcHtml += `<div class="seg-text pending">${this._esc(srcText)}</div>`;
-            tgtHtml += `<div class="seg-text pending">${tgtText ? this._esc(tgtText) : '...'}</div>`;
+            html += row(
+                this.provisionalSpeaker,
+                srcText ? `<span class="pending">${this._esc(srcText)}</span>` : '',
+                `<span class="pending">${tgtText ? this._esc(tgtText) : '…'}</span>`,
+                ' is-pending'
+            );
         }
 
-        this.contentEl.innerHTML = `
-            <div class="panel-source">${srcHtml}</div>
-            <div class="panel-translation">${tgtHtml}</div>
-        `;
+        this.contentEl.innerHTML = `<div class="rows">${html}</div>`;
 
-        // Restore scroll: auto-scroll if was near bottom, otherwise keep position
-        const srcPanel = this.contentEl.querySelector('.panel-source');
-        const tgtPanel = this.contentEl.querySelector('.panel-translation');
-        if (srcPanel) {
-            if (srcScrollState.nearBottom) {
-                srcPanel.scrollTop = srcPanel.scrollHeight;
-            } else {
-                srcPanel.scrollTop = srcScrollState.scrollTop;
-            }
-        }
-        if (tgtPanel) {
-            if (tgtScrollState.nearBottom) {
-                tgtPanel.scrollTop = tgtPanel.scrollHeight;
-            } else {
-                tgtPanel.scrollTop = tgtScrollState.scrollTop;
-            }
+        const scroller = this.contentEl.querySelector('.rows');
+        if (scroller) {
+            scroller.scrollTop = scrollState.nearBottom ? scroller.scrollHeight : scrollState.scrollTop;
         }
     }
 

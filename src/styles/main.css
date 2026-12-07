@@ -2569,3 +2569,65 @@ body.expanded #library-panel { padding: 8px 6%; }
 .read-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .read-progress { font-size: 12px; color: rgba(255, 255, 255, 0.6); margin-left: auto; }
 .read-hint { font-size: 12px; color: #ff9a9a; min-height: 14px; }
+
+/* ─── Meeting rows (dual view): [speaker | original | translation] ─── */
+.dual-view .rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px;
+}
+.dual-view .rows::-webkit-scrollbar { width: 3px; }
+.dual-view .rows::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 2px; }
+
+.rows-head,
+.rows .row {
+  display: grid;
+  grid-template-columns: 6.5em 1fr 1fr;
+  column-gap: 14px;
+}
+.rows-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.35);
+  background: inherit;
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.rows .row {
+  padding: 5px 0 5px 8px;
+  border-left: 3px solid var(--spk-color, rgba(255, 255, 255, 0.15));
+  line-height: 1.5;
+}
+.rows .row + .row { margin-top: 2px; }
+.rows .cell-src { color: rgba(255, 255, 255, 0.62); }
+.rows .cell-tgt { color: var(--transcript-font-color, var(--text-primary)); }
+.rows .cell-spk { font-size: 0.78em; font-weight: 600; padding-top: 0.15em; overflow: hidden; text-overflow: ellipsis; }
+.rows .spk-name { color: var(--spk-color, #f5a623); cursor: pointer; border-bottom: 1px dashed transparent; }
+.rows .spk-name:hover { border-bottom-color: currentColor; }
+.rows .pending { color: rgba(255, 255, 255, 0.32); font-style: italic; }
+.rows .low-confidence { border-left: none; padding-left: 0; }
+
+.spk-0 { --spk-color: #f5a623; }
+.spk-1 { --spk-color: #4fc3f7; }
+.spk-2 { --spk-color: #81c784; }
+.spk-3 { --spk-color: #f06292; }
+.spk-4 { --spk-color: #ba68c8; }
+.spk-5 { --spk-color: #ffd54f; }
+.speaker-label.spk-0, .speaker-label.spk-1, .speaker-label.spk-2,
+.speaker-label.spk-3, .speaker-label.spk-4, .speaker-label.spk-5 { color: var(--spk-color); cursor: pointer; }
+
+.speaker-rename {
+  width: 6em;
+  font: inherit;
+  font-size: 0.85em;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
